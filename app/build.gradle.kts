@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "com.example.snaphq"
-    compileSdk = 35
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.example.snaphq"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 34
         versionCode = 1
         versionName = "1.0"
 
@@ -45,10 +45,9 @@ android {
     }
     
     composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.1"
+        kotlinCompilerExtensionVersion = "1.5.8"
     }
     
-    // هذا الجزء هو المسؤول عن ربط مجلد C++
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
@@ -56,7 +55,7 @@ android {
         }
     }
     
-    ndkVersion = "27.0.12077973" 
+    ndkVersion = "25.1.8937393" 
 }
 
 dependencies {
