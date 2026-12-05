@@ -7,12 +7,19 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecInfo.EncoderCapabilities
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.opengl.GLES20
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.GlProgram
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.GlEffect
+import androidx.media3.effect.GlShaderProgram
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
@@ -33,10 +40,13 @@ class VideoOptimizer(private val context: Context) {
     companion object {
         private const val TARGET_SHORT_EDGE = 1080
         private const val TARGET_LONG_EDGE = 1920
-        private const val TARGET_FPS = 60f
-        private const val VIDEO_BITRATE_BPS = 14_000_000
+        private const val TARGET_FPS = 30f
+        private const val VIDEO_BITRATE_BPS = 6_000_000
         private const val AUDIO_BITRATE_BPS = 192_000
-        private const val I_FRAME_INTERVAL_SECONDS = 2f
+        private const val I_FRAME_INTERVAL_SECONDS = 1f
+        private const val SHARPEN_AMOUNT = 0.35f
+        private const val VIBRANCE_AMOUNT = 0.22f
+        private const val SATURATION_AMOUNT = 1.12f
         private const val OUTPUT_SUBDIR = "SnapHQ"
     }
 
@@ -62,9 +72,9 @@ class VideoOptimizer(private val context: Context) {
         val videoEncoderSettings = VideoEncoderSettings.Builder()
             .setBitrate(VIDEO_BITRATE_BPS)
             .setBitrateMode(EncoderCapabilities.BITRATE_MODE_VBR)
-            .setEncodingProfileLevel(CodecProfileLevel.AVCProfileHigh, CodecProfileLevel.AVCLevel42)
+            .setEncodingProfileLevel(CodecProfileLevel.AVCProfileHigh, CodecProfileLevel.AVCLevel41)
             .setiFrameIntervalSeconds(I_FRAME_INTERVAL_SECONDS)
-            .setEncoderPerformanceParameters(60, 0)
+            .setEncoderPerformanceParameters(30, 0)
             .build()
 
         val audioEncoderSettings = AudioEncoderSettings.Builder()
@@ -85,7 +95,8 @@ class VideoOptimizer(private val context: Context) {
                         Presentation.createForWidthAndHeight(
                             targetWidth, targetHeight, Presentation.LAYOUT_SCALE_TO_FIT
                         ),
-                        FrameDropEffect.createDefaultFrameDropEffect(TARGET_FPS)
+                        FrameDropEffect.createDefaultFrameDropEffect(TARGET_FPS),
+                        SharpenEffect(SHARPEN_AMOUNT, VIBRANCE_AMOUNT, SATURATION_AMOUNT)
                     )
                 )
             )
@@ -191,5 +202,97 @@ class VideoOptimizer(private val context: Context) {
         }
 
         context.startActivity(intentToLaunch)
+    }
+
+    private class SharpenEffect(
+        private val sharpness: Float,
+        private val vibrance: Float,
+        private val saturation: Float
+    ) : GlEffect {
+        override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+            return SharpenShaderProgram(useHdr, sharpness, vibrance, saturation)
+        }
+    }
+
+    private class SharpenShaderProgram(
+        useHdr: Boolean,
+        private val sharpness: Float,
+        private val vibrance: Float,
+        private val saturation: Float
+    ) : BaseGlShaderProgram(useHdr, 1) {
+
+        private var inputWidth = 1
+        private var inputHeight = 1
+        private val glProgram = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER).apply {
+            setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), 4)
+            setBufferAttribute("aTexSamplingCoord", GlUtil.getTextureCoordinateBounds(), 4)
+        }
+
+        override fun configure(inputWidth: Int, inputHeight: Int): Size {
+            this.inputWidth = inputWidth
+            this.inputHeight = inputHeight
+            return Size(inputWidth, inputHeight)
+        }
+
+        override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+            glProgram.use()
+            glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            glProgram.setFloatsUniform(
+                "uTexelSize",
+                floatArrayOf(1.0f / inputWidth.toFloat(), 1.0f / inputHeight.toFloat())
+            )
+            glProgram.setFloatUniform("uSharpness", sharpness)
+            glProgram.setFloatUniform("uVibrance", vibrance)
+            glProgram.setFloatUniform("uSaturation", saturation)
+            glProgram.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GlUtil.checkGlError()
+        }
+
+        override fun release() {
+            super.release()
+            glProgram.delete()
+        }
+
+        companion object {
+            private const val VERTEX_SHADER = """
+                #version 100
+                attribute vec4 aFramePosition;
+                attribute vec4 aTexSamplingCoord;
+                varying vec2 vTexSamplingCoord;
+                void main() {
+                  gl_Position = aFramePosition;
+                  vTexSamplingCoord = aTexSamplingCoord.xy;
+                }
+            """
+
+            private const val FRAGMENT_SHADER = """
+                #version 100
+                precision mediump float;
+                uniform sampler2D uTexSampler;
+                uniform vec2 uTexelSize;
+                uniform float uSharpness;
+                uniform float uVibrance;
+                uniform float uSaturation;
+                varying vec2 vTexSamplingCoord;
+                void main() {
+                  vec4 center = texture2D(uTexSampler, vTexSamplingCoord);
+                  vec3 top = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, -uTexelSize.y)).rgb;
+                  vec3 bottom = texture2D(uTexSampler, vTexSamplingCoord + vec2(0.0, uTexelSize.y)).rgb;
+                  vec3 left = texture2D(uTexSampler, vTexSamplingCoord + vec2(-uTexelSize.x, 0.0)).rgb;
+                  vec3 right = texture2D(uTexSampler, vTexSamplingCoord + vec2(uTexelSize.x, 0.0)).rgb;
+                  vec3 blur = (top + bottom + left + right) * 0.25;
+                  vec3 sharpened = center.rgb + (center.rgb - blur) * uSharpness;
+                  float luma = dot(sharpened, vec3(0.2126, 0.7152, 0.0722));
+                  float maxChannel = max(sharpened.r, max(sharpened.g, sharpened.b));
+                  float minChannel = min(sharpened.r, min(sharpened.g, sharpened.b));
+                  float sat = maxChannel - minChannel;
+                  float vibranceBoost = 1.0 + uVibrance * (1.0 - sat);
+                  vec3 colored = mix(vec3(luma), sharpened, vibranceBoost * uSaturation);
+                  colored = clamp((colored - 0.5) * 1.04 + 0.5, 0.0, 1.0);
+                  gl_FragColor = vec4(colored, center.a);
+                }
+            """
+        }
     }
 }
