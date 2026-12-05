@@ -116,7 +116,6 @@ class VideoOptimizer(private val context: Context) {
             val inputMime = inputVideoFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalArgumentException("Missing video MIME type")
 
-            // Setup separate audio extractor for clean Android 16 PTS shifting & interleaving
             val probeAudio = MediaExtractor()
             probeAudio.setDataSource(context, sourceUri, null)
             val audioTrackIdx = selectTrack(probeAudio, "audio/")
@@ -129,14 +128,12 @@ class VideoOptimizer(private val context: Context) {
                 null
             }
 
-            // Configure H.264 Hardware Encoder
             val encoderFormat = createAvcEncoderFormat(targetWidth, targetHeight, targetFps, targetBitrate)
             encoder = createHardwareAvcEncoder(targetWidth, targetHeight, targetFps)
             encoder.configure(encoderFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val encoderInputSurface = encoder.createInputSurface()
             encoder.start()
 
-            // Setup EGL14 + OpenGL ES 2.0 direct surface renderer
             val renderer = EglRenderer(
                 encoderInputSurface,
                 sourceInfo.displayWidth,
@@ -161,7 +158,6 @@ class VideoOptimizer(private val context: Context) {
             val decSurface = Surface(st)
             decoderSurface = decSurface
 
-            // Configure Hardware Decoder with Snapdragon HDR10+/HLG -> BT.709 SDR tone-mapping
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 inputVideoFormat.setInteger(
                     MediaFormat.KEY_COLOR_TRANSFER_REQUEST,
@@ -172,12 +168,13 @@ class VideoOptimizer(private val context: Context) {
             decoder.configure(inputVideoFormat, decSurface, null, 0)
             decoder.start()
 
-            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).apply {
+                setOrientationHint(0)
+            }
 
             val decoderBufferInfo = MediaCodec.BufferInfo()
             val encoderBufferInfo = MediaCodec.BufferInfo()
 
-            // Audio pump state
             val audioBuffer = ByteBuffer.allocateDirect(512 * 1024)
             val audioBufferInfo = MediaCodec.BufferInfo()
             var audioPtsShiftUs = Long.MIN_VALUE
@@ -192,7 +189,6 @@ class VideoOptimizer(private val context: Context) {
             var decoderDone = false
             var encoderDone = false
 
-            // Nanosecond VFR -> CFR FramePacer state
             val intervalNs = 1_000_000_000L / targetFps
             val halfIntervalNs = intervalNs / 2L
             var firstVideoPtsUs = Long.MIN_VALUE
@@ -261,7 +257,6 @@ class VideoOptimizer(private val context: Context) {
                                 lastVideoPtsUs = videoPtsUs
                             }
 
-                            // Interleave audio packets strictly up to current video PTS
                             val aExt = audioExtractor
                             if (aExt != null && muxerAudioTrack >= 0) {
                                 while (!audioEos && nextAudioPtsUs <= videoPtsUs) {
@@ -289,7 +284,6 @@ class VideoOptimizer(private val context: Context) {
             }
 
             while (!encoderDone) {
-                // 1. Feed compressed video packets into hardware decoder
                 if (!extractorDone) {
                     val inIdx = decoder.dequeueInputBuffer(TIMEOUT_US)
                     if (inIdx >= 0) {
@@ -308,7 +302,6 @@ class VideoOptimizer(private val context: Context) {
                     }
                 }
 
-                // 2. Receive decoded frames, pace onto strict CFR nanosecond grid, and render via OpenGL
                 if (!decoderDone) {
                     val outIdx = decoder.dequeueOutputBuffer(decoderBufferInfo, TIMEOUT_US)
                     if (outIdx >= 0) {
@@ -334,7 +327,6 @@ class VideoOptimizer(private val context: Context) {
                                 }
                             }
 
-                            // Fill any VFR time gaps by duplicating the previous held texture before updating
                             if (hasRenderedAtLeastOneFrame) {
                                 while (true) {
                                     val nextTargetNs = (outputFrameIndex * 1_000_000_000L) / targetFps
@@ -347,10 +339,9 @@ class VideoOptimizer(private val context: Context) {
                                 }
                             }
 
-                            // Latch newly decoded frame into SurfaceTexture
                             st.updateTexImage()
+                            renderer.updateTransform(st)
 
-                            // Render onto CFR grid if within temporal window (drops excess 60/120fps frames cleanly)
                             var nextTargetNs = (outputFrameIndex * 1_000_000_000L) / targetFps
                             if (!hasRenderedAtLeastOneFrame || nextTargetNs < currPtsNs + halfIntervalNs) {
                                 if (!hasRenderedAtLeastOneFrame) {
@@ -371,7 +362,6 @@ class VideoOptimizer(private val context: Context) {
                     }
                 }
 
-                // 3. Drain encoded H.264 packets to MediaMuxer
                 if (!encoderDone) {
                     drainEncoder(endOfStream = false)
                 }
@@ -544,10 +534,6 @@ class VideoOptimizer(private val context: Context) {
         context.startActivity(intentToLaunch)
     }
 
-    /**
-     * Offscreen EGL14 + OpenGL ES 2.0 renderer mapping decoded OES texture directly
-     * onto the MediaCodec encoder input Surface with exact aspect-fit and nanosecond PTS.
-     */
     private class EglRenderer(
         encoderSurface: Surface,
         srcDisplayWidth: Int,
@@ -674,7 +660,6 @@ class VideoOptimizer(private val context: Context) {
             mvpHandle = GLES20.glGetUniformLocation(programId, "uMvpMatrix")
             texMatHandle = GLES20.glGetUniformLocation(programId, "uTexMatrix")
 
-            // Compute clean aspect-fit scale (no stretching)
             val srcAspect = srcDisplayWidth.toFloat() / srcDisplayHeight.toFloat().coerceAtLeast(1f)
             val dstAspect = targetWidth.toFloat() / targetHeight.toFloat().coerceAtLeast(1f)
             val scaleX: Float
@@ -692,6 +677,10 @@ class VideoOptimizer(private val context: Context) {
             Matrix.setIdentityM(mvpMatrix, 0)
             Matrix.scaleM(mvpMatrix, 0, scaleX, scaleY, 1f)
             Matrix.setIdentityM(texMatrix, 0)
+        }
+
+        fun updateTransform(surfaceTexture: SurfaceTexture) {
+            surfaceTexture.getTransformMatrix(texMatrix)
         }
 
         fun drawCurrentTexture(presentationTimeNs: Long) {
