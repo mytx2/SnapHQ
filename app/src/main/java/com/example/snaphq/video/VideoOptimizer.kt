@@ -171,7 +171,7 @@ class VideoOptimizer(private val context: Context) {
         val directIntent = Intent(Intent.ACTION_SEND).apply {
             type = "video/mp4"
             putExtra(Intent.EXTRA_STREAM, videoUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             setPackage("com.snapchat.android")
         }
 
@@ -185,7 +185,9 @@ class VideoOptimizer(private val context: Context) {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 },
                 "Share optimized video"
-            )
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
 
         context.startActivity(intentToLaunch)
