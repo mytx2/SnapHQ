@@ -17,10 +17,11 @@ jobs:
       with:
         java-version: '17'
         distribution: 'temurin'
-        cache: gradle
 
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v3
+      with:
+        gradle-version: 8.5  # <--- هذا السطر هو اللي بيحل المشكلة
 
     - name: Build with Gradle
       run: gradle assembleDebug
