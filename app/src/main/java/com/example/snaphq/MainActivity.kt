@@ -190,12 +190,32 @@ class MainActivity : ComponentActivity() {
         }
 
         // Header
-        content.addView(TextView(this).apply {
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        headerRow.addView(TextView(this).apply {
             text = "SnapHD"
             setTextColor(COLOR_ACCENT)
             textSize = 30f
             typeface = Typeface.DEFAULT_BOLD
-        }, matchWrap(0, 0, 0, dp(2)))
+        })
+        headerRow.addView(TextView(this).apply {
+            text = "Owned by my_tx2"
+            setTextColor(COLOR_TEXT_DIM)
+            textSize = 12f
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                setColor(COLOR_CARD)
+                cornerRadius = dp(10).toFloat()
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(10) })
+
+        content.addView(headerRow, matchWrap(0, 0, 0, dp(2)))
         content.addView(TextView(this).apply {
             text = "حسّن جودة الفيديو قبل رفعه على سناب شات"
             setTextColor(COLOR_TEXT_DIM)
