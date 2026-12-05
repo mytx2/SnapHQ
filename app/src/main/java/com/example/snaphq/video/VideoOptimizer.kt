@@ -855,7 +855,7 @@ private class TranscodeSession(
     private var outWidth = 1080
     private var outHeight = 1920
     private var outFps = 30
-    private var bitRate = 20_000_000
+    private var bitRate = 10_000_000
     private var useMotionBlend = false
     private var toleranceNs = 0L
     private var timeBaseUs = 0L
@@ -984,7 +984,10 @@ private class TranscodeSession(
 
         val safeTargetFps = if (options.targetFps >= 60) 60 else 30
         outFps = safeTargetFps
-        bitRate = if (outFps == 60) 30_000_000 else 20_000_000
+        
+        // Bitrate مثالي لسناب شات: 10Mbps للـ 30fps و 15Mbps للـ 60fps
+        bitRate = if (outFps == 60) 15_000_000 else 10_000_000
+        
         useMotionBlend = options.enableMotionBlur &&
             sourceFps >= MOTION_BLEND_MIN_SOURCE_FPS &&
             safeTargetFps == 30
@@ -1146,6 +1149,9 @@ private class TranscodeSession(
             f.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
             f.setInteger(MediaFormat.KEY_PRIORITY, 1)
             f.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            
+            // منع B-Frames لضمان توافقية 100% مع مشغل سناب شات وتقليل زمن التأخير
+            f.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
         }
         return f
     }
@@ -1252,6 +1258,7 @@ private class TranscodeSession(
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
 
+        // إصلاح: إنشاء Thread منفصل لاستقبال الإطارات بدلاً من Main Thread
         frameThread = HandlerThread("SnapHD-FrameListener").also { it.start() }
 
         val st = SurfaceTexture(oesTextureId)
