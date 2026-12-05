@@ -1,163 +1,168 @@
 package com.example.snaphq
 
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import com.example.snaphq.video.VideoOptimizer
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var videoOptimizer: VideoOptimizer
-    private var incomingSharedUri by mutableStateOf<Uri?>(null)
+    private lateinit var selectButton: Button
+    private lateinit var progressBar: ProgressBar
+    private lateinit var statusText: TextView
+
+    private val pickVideoLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            if (uri != null) {
+                processVideo(uri)
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         videoOptimizer = VideoOptimizer(applicationContext)
-        incomingSharedUri = extractSharedVideoUri(intent)
 
-        setContent {
-            SnapHQTheme {
-                SnapHQScreen(
-                    videoOptimizer = videoOptimizer,
-                    incomingSharedUri = incomingSharedUri,
-                    onIncomingUriConsumed = { incomingSharedUri = null }
-                )
+        val density = resources.displayMetrics.density
+
+        val rootLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#0D0D0D"))
+            val pad = (24 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+
+        val ownerText = TextView(this).apply {
+            text = "Owned by my_tx2"
+            setTextColor(Color.parseColor("#B0B0B0"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            letterSpacing = 0.05f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (16 * density).toInt()
             }
         }
+
+        val pillBackground = GradientDrawable().apply {
+            setColor(Color.parseColor("#FFFC00"))
+            cornerRadius = 100f * density
+        }
+
+        selectButton = Button(this).apply {
+            text = "Select Video & Send to Snapchat"
+            isAllCaps = false
+            setTextColor(Color.BLACK)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = pillBackground
+            val hPad = (28 * density).toInt()
+            val vPad = (16 * density).toInt()
+            setPadding(hPad, vPad, hPad, vPad)
+            setOnClickListener {
+                pickVideoLauncher.launch("video/*")
+            }
+        }
+
+        progressBar = ProgressBar(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (20 * density).toInt()
+            }
+        }
+
+        statusText = TextView(this).apply {
+            text = "Processing video..."
+            setTextColor(Color.parseColor("#FFFC00"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (8 * density).toInt()
+            }
+        }
+
+        rootLayout.addView(ownerText)
+        rootLayout.addView(selectButton)
+        rootLayout.addView(progressBar)
+        rootLayout.addView(statusText)
+        setContentView(rootLayout)
+
+        handleIncomingShare(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        incomingSharedUri = extractSharedVideoUri(intent)
+        handleIncomingShare(intent)
     }
 
-    private fun extractSharedVideoUri(intent: Intent?): Uri? {
-        if (intent?.action != Intent.ACTION_SEND) return null
-        if (intent.type?.startsWith("video/") != true) return null
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        }
-    }
-}
-
-private enum class UiState { IDLE, PROCESSING }
-
-@Composable
-private fun SnapHQTheme(content: @Composable () -> Unit) {
-    val colors = darkColorScheme(
-        primary = Color(0xFFFFFC00),
-        background = Color(0xFF121212),
-        surface = Color(0xFF1E1E1E)
-    )
-    MaterialTheme(colorScheme = colors, content = content)
-}
-
-@Composable
-private fun SnapHQScreen(
-    videoOptimizer: VideoOptimizer,
-    incomingSharedUri: Uri?,
-    onIncomingUriConsumed: () -> Unit
-) {
-    var uiState by remember { mutableStateOf(UiState.IDLE) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
-
-    fun runOptimize(uri: Uri) {
-        if (uiState == UiState.PROCESSING) return
-        uiState = UiState.PROCESSING
-
-        videoOptimizer.optimize(uri, object : VideoOptimizer.Callback {
-            override fun onSuccess(savedUri: Uri) {
-                uiState = UiState.IDLE
-                videoOptimizer.shareToSnapchat(savedUri)
+    private fun handleIncomingShare(incomingIntent: Intent?) {
+        if (incomingIntent?.action == Intent.ACTION_SEND && incomingIntent.type?.startsWith("video/") == true) {
+            val sharedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                incomingIntent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                incomingIntent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
-
-            override fun onError(exception: Exception) {
-                uiState = UiState.IDLE
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar(
-                        "Couldn't process that video: ${exception.message ?: "unknown error"}"
-                    )
-                }
+            if (sharedUri != null) {
+                processVideo(sharedUri)
             }
-        })
-    }
-
-    val pickVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        uri?.let(::runOptimize)
-    }
-
-    LaunchedEffect(incomingSharedUri) {
-        incomingSharedUri?.let { uri ->
-            runOptimize(uri)
-            onIncomingUriConsumed()
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentAlignment = Alignment.Center
-        ) {
-            when (uiState) {
-                UiState.IDLE -> Button(
-                    onClick = {
-                        pickVideoLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                        )
+    private fun processVideo(uri: Uri) {
+        setProcessingState(true)
+        videoOptimizer.optimize(
+            uri,
+            object : VideoOptimizer.Callback {
+                override fun onSuccess(savedUri: Uri) {
+                    runOnUiThread {
+                        setProcessingState(false)
+                        videoOptimizer.shareToSnapchat(savedUri)
                     }
-                ) {
-                    Text("Select Video & Send to Snapchat")
                 }
 
-                UiState.PROCESSING -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(Modifier.height(16.dp))
-                    Text("Optimizing video\u2026")
+                override fun onError(exception: Exception) {
+                    runOnUiThread {
+                        setProcessingState(false)
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Couldn't process that video: ${exception.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             }
-        }
+        )
+    }
+
+    private fun setProcessingState(isProcessing: Boolean) {
+        selectButton.isEnabled = !isProcessing
+        selectButton.alpha = if (isProcessing) 0.5f else 1.0f
+        progressBar.visibility = if (isProcessing) View.VISIBLE else View.GONE
+        statusText.visibility = if (isProcessing) View.VISIBLE else View.GONE
     }
 }
